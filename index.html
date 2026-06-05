@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Pushup Matrix Tracker</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core@3.18.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-cpu@3.18.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.0.0"></script>
+
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: #02050a;
+            overflow: hidden;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #ffffff;
+            user-select: none;
+            padding: 16px;
+        }
+        .hud-monitor-frame {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            border-radius: 16px;
+            overflow: hidden;
+            background: #000000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 3px solid rgba(45, 212, 191, 0.65);
+            box-shadow: inset 0 0 30px rgba(45, 212, 191, 0.15), 0 0 40px rgba(45, 212, 191, 0.25);
+        }
+        .glass-panel {
+            background: rgba(11, 22, 21, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(45, 212, 191, 0.3);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+            padding: 16px;
+            border-radius: 8px;
+        }
+        .form-danger {
+            animation: pulseRed 0.6s infinite alternate;
+        }
+        @keyframes pulseRed {
+            from { border-color: rgba(45, 212, 191, 0.3); box-shadow: 0 0 10px rgba(45, 212, 191, 0.1); }
+            to { border-color: #f43f5e; box-shadow: 0 0 25px rgba(244, 63, 94, 0.55); }
+        }
+        video, canvas { transform: scaleX(-1); position: absolute; width: 100%; height: 100%; object-fit: cover; }
+        canvas { z-index: 10; }
+        
+        .title-placard {
+            position: absolute; top: 24px; right: 24px; z-index: 20;
+            background: rgba(0,0,0,0.8); border: 1px solid #2dd4bf;
+            padding: 8px 16px; font-size: 14px; font-weight: 900; letter-spacing: 0.1em; color: #2dd4bf; border-radius: 4px;
+        }
+        .telemetry-sidebar {
+            position: absolute; top: 96px; right: 24px; z-index: 20;
+            width: 288px; display: flex; flex-direction: column; gap: 12px;
+        }
+        .rep-title { font-size: 10px; color: rgba(45, 212, 191, 0.8); font-weight: bold; letter-spacing: 0.1em; line-height: 1.4; }
+        .rep-counter-row { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; }
+        .rep-label { font-size: 12px; color: #94a3b8; font-weight: bold; }
+        .rep-number { font-size: 54px; font-weight: 900; color: #2dd4bf; transition: transform 0.2s; line-height: 1; }
+        .state-banner { font-size: 10px; color: #fbbf24; font-weight: bold; letter-spacing: 0.05em; background: rgba(4, 47, 46, 0.3); padding: 5px 8px; border: 1px solid rgba(45, 212, 191, 0.2); text-align: center; margin-top: 10px; border-radius: 4px;}
+        .analytics-text { font-size: 10px; line-height: 1.6; }
+        .analytics-header { color: #2dd4bf; font-weight: 900; letter-spacing: 0.1em; margin-bottom: 6px; }
+        .status-good { color: #34d399; font-weight: bold; }
+        .status-warn { color: #f43f5e; font-weight: bold; }
+        
+        .metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 10px; font-weight: bold; text-align: center; }
+        .metric-card { background: rgba(2, 6, 23, 0.5); padding: 8px; border-radius: 4px; border: 1px solid rgba(45, 212, 191, 0.15); }
+        .metric-val { font-size: 16px; color: #38bdf8; font-weight: 900; margin-top: 2px; }
+
+        .timer-row { display: flex; justify-content: space-between; font-size: 10px; font-weight: bold; margin-bottom: 6px; }
+        .timer-track { width: 100%; background: #020617; height: 6px; border-radius: 9999px; overflow: hidden; padding: 1px; border: 1px solid #0f172a; }
+        .timer-fill { background: linear-gradient(to right, #2dd4bf, #34d399); height: 100%; width: 100%; transition: all 0.1s linear; }
+        
+        .config-row { display: flex; justify-content: space-between; gap: 8px; }
+        .btn-toggle { flex: 1; font-size: 9px; font-weight: bold; text-align: center; padding: 6px 0; border-radius: 4px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(45, 212, 191, 0.2); color: #94a3b8; cursor: pointer; }
+        .btn-toggle.active { color: #2dd4bf; border-color: #2dd4bf; background: rgba(4, 47, 46, 0.3); }
+
+        .btn-row { display: flex; gap: 8px; }
+        .btn-action { flex: 1; background: rgba(0,0,0,0.8); font-size: 10px; font-weight: bold; padding: 10px 0; border-radius: 4px; cursor: pointer; letter-spacing: 0.1em; transition: all 0.2s; }
+        .btn-fs { border: 1px solid rgba(45, 212, 191, 0.4); color: #2dd4bf; }
+        .btn-fs:hover { background: rgba(4, 47, 46, 0.4); }
+        .btn-rst { border: 1px solid rgba(244, 63, 94, 0.4); color: #f43f5e; }
+        .btn-rst:hover { background: rgba(67, 12, 22, 0.4); }
+        
+        .boot-screen { position: absolute; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #020617; text-align: center; transition: opacity 0.5s; pointer-events: none; }
+        .spinner { width: 48px; height: 48px; border: 4px solid rgba(45, 212, 191, 0.1); border-top-color: #2dd4bf; border-radius: 50%; animation: spin 1s infinite linear; margin-bottom: 16px; }
+        .boot-txt { font-size: 12px; font-weight: bold; letter-spacing: 0.1em; color: #2dd4bf; animation: pulse 1.5s infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    </style>
+</head>
+<body>
+
+    <div id="auth-overlay" class="boot-screen">
+        <div class="spinner"></div>
+        <div class="boot-txt">ENGAGING SECURE VISION MATRIX CORE...</div>
+    </div>
+
+    <div class="hud-monitor-frame">
+        <video id="video" autoplay playsinline muted loop></video>
+        <canvas id="canvas"></canvas>
+
+        <div class="title-placard">AI PUSHUP TRACKER</div>
+
+        <div class="telemetry-sidebar">
+            <div id="counter-widget" class="glass-panel">
+                <div class="rep-title">OPTIMIZED POSTURE:<br>FRONTAL FEED TRACKING</div>
+                <div class="rep-counter-row">
+                    <span class="rep-label">REP COUNT:</span>
+                    <span id="counter-display" class="rep-number">0</span>
+                </div>
+                <div id="tracker-state" class="state-banner">AWAITING PLANK STANCE</div>
+            </div>
+
+            <div class="metrics-grid">
+                <div class="metric-card">
+                    <div style="color: #94a3b8;">BEST RECORD</div>
+                    <div id="val-highscore" class="metric-val">0</div>
+                </div>
+                <div class="metric-card">
+                    <div style="color: #94a3b8;">TARGET PACE</div>
+                    <div class="metric-val" style="color: #a855f7;">25</div>
+                </div>
+            </div>
+
+            <div id="analytics-widget" class="glass-panel analytics-text">
+                <div class="analytics-header">REAL-TIME POSTURE ANALYTICS</div>
+                <div>WRIST ALIGNMENT: <span id="val-wrist" class="status-good">CALIBRATING</span></div>
+                <div>SHOULDER/HIP PATH: <span id="val-path" class="status-good">PARALLEL</span></div>
+            </div>
+
+            <div class="config-row">
+                <button id="lang-en" class="btn-toggle active">VOICE: EN</button>
+                <button id="lang-kh" class="btn-toggle">សំឡេង: ខ្មែរ</button>
+            </div>
+
+            <div class="glass-panel">
+                <div class="timer-row">
+                    <span style="color: #94a3b8;">INACTIVITY TIMEOUT</span>
+                    <span id="timer-display" style="color: #f43f5e;">30.0s</span>
+                </div>
+                <div class="timer-track">
+                    <div id="timer-bar" class="timer-fill"></div>
+                </div>
+            </div>
+
+            <div class="btn-row">
+                <button id="btn-fullscreen" class="btn-action btn-fs">FULLSCREEN</button>
+                <button id="btn-reset" class="btn-action btn-rst">RESET SYSTEM</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        const counterDisplay = document.getElementById('counter-display');
+        const trackerState = document.getElementById('tracker-state');
+        const timerBar = document.getElementById('timer-bar');
+        const timerDisplay = document.getElementById('timer-display');
+        const authOverlay = document.getElementById('auth-overlay');
+        const highscoreDisplay = document.getElementById('val-highscore');
+        
+        const counterWidget = document.getElementById('counter-widget');
+        const analyticsWidget = document.getElementById('analytics-widget');
+        const valWrist = document.getElementById('val-wrist');
+        const valPath = document.getElementById('val-path');
+
+        const btnReset = document.getElementById('btn-reset');
+        const btnFullscreen = document.getElementById('btn-fullscreen');
+        const langEnBtn = document.getElementById('lang-en');
+        const langKhBtn = document.getElementById('lang-kh');
+
+        let count = 0;
+        let highscore = parseInt(localStorage.getItem('pushup_matrix_high')) || 0;
+        let positionCycleState = 'UP'; 
+        let poseModelEngine = null;
+        let currentSystemLanguage = 'EN';
+        let lastActivityHeartbeat = Date.now();
+        const MAX_TIMEOUT_DURATION = 30000; 
+
+        let initialShoulderSpanX = 0;
+        let isCalibrated = false;
+        let posturePacerWarningSpeechActive = false;
+
+        highscoreDisplay.innerText = highscore;
+
+        const dictionary = {
+            EN: { ready: "System Ready", reset: "Reset", speed: "Don't slow down", tuck: "Tuck your elbows", milestone: "Elite power!" },
+            KH: { ready: "ប្រព័ន្ធរួចរាល់", reset: "កំណត់ឡើងវិញ", speed: "កុំបន្ថយល្បឿន", tuck: "កុំឲ្យកែងដៃរីកធំខ្លាំងពេក", milestone: "កម្លាំងខ្លាំងណាស់ ល្អណាស់" }
+        };
+
+        function speechEngineOutput(phraseType, rawValue = null) {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel(); 
+                let utteranceText = rawValue ? rawValue.toString() : dictionary[currentSystemLanguage][phraseType];
+                
+                const speechTask = new SpeechSynthesisUtterance(utteranceText);
+                speechTask.lang = currentSystemLanguage === 'KH' ? 'km-KH' : 'en-US';
+                speechTask.rate = currentSystemLanguage === 'KH' ? 1.1 : 1.25;
+                window.speechSynthesis.speak(speechTask);
+            }
+        }
+
+        async function runHardwareCamera() {
+            const feedConstraints = {
+                video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+                audio: false
+            };
+
+            while (true) {
+                try {
+                    const activeStream = await navigator.mediaDevices.getUserMedia(feedConstraints);
+                    video.srcObject = activeStream;
+                    return new Promise((resolve) => {
+                        video.onloadedmetadata = () => {
+                            video.play().then(() => resolve(video)).catch(() => resolve(video));
+                        };
+                    });
+                } catch (e) {
+                    await new Promise(r => setTimeout(r, 1000));
+                }
+            }
+        }
+
+        async function runSystemInitializer() {
+            await tf.setBackend('cpu'); 
+            await runHardwareCamera();
+            
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+
+            poseModelEngine = await poseDetection.createDetector(
+                poseDetection.SupportedModels.MoveNet,
+                { modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING }
+            );
+
+            authOverlay.style.opacity = '0';
+            setTimeout(() => authOverlay.remove(), 500);
+
+            speechEngineOutput("ready");
+            processVideoFrameStream();
+            setInterval(trackInactivitySafetyCycle, 100);
+        }
+
+        async function processVideoFrameStream() {
+            if (!poseModelEngine) return;
+
+            if (canvas.width !== video.videoWidth && video.videoWidth > 0) {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+            }
+
+            const framePoses = await poseModelEngine.estimatePoses(video);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (framePoses && framePoses.length > 0) {
+                const dominantPose = framePoses[0];
+                analyzeFrontalMovementVectors(dominantPose);
+                drawSkeletalHUDOverlay(dominantPose.keypoints);
+            }
+
+            requestAnimationFrame(processVideoFrameStream);
+        }
+
+        function analyzeFrontalMovementVectors(pose) {
+            const nodes = pose.keypoints;
+
+            const nose = nodes.find(kp => kp.name === 'nose');
+            const lShoulder = nodes.find(kp => kp.name === 'left_shoulder');
+            const rShoulder = nodes.find(kp => kp.name === 'right_shoulder');
+            const lElbow = nodes.find(kp => kp.name === 'left_elbow');
+            const rElbow = nodes.find(kp => kp.name === 'right_elbow');
+            const lWrist = nodes.find(kp => kp.name === 'left_wrist');
+            const rWrist = nodes.find(kp => kp.name === 'right_wrist');
+
+            if (nose?.score < 0.3 || lShoulder?.score < 0.3 || rShoulder?.score < 0.3) {
+                trackerState.innerText = currentSystemLanguage === 'KH' ? "បាត់បង់ការសម្គាល់រូបរាងកាយ" : "BODY SIGHT ACQUISITION LOST";
+                return;
+            }
+
+            const currentShoulderSpanX = Math.abs(lShoulder.x - rShoulder.x);
+            const midpointShoulderY = (lShoulder.y + rShoulder.y) / 2;
+            const absoluteWristYAnchor = (lWrist?.score > 0.3 && rWrist?.score > 0.3) ? (lWrist.y + rWrist.y) / 2 : canvas.height * 0.85;
+            
+            const verticalTravelDistanceRatioY = absoluteWristYAnchor - midpointShoulderY;
+
+            if (!isCalibrated) {
+                initialShoulderSpanX = currentShoulderSpanX;
+                isCalibrated = true;
+                return;
+            }
+
+            const telemetryMotionRatioIndex = verticalTravelDistanceRatioY / initialShoulderSpanX;
+
+            if (lElbow?.score > 0.4 && rElbow?.score > 0.4) {
+                const spatialElbowSpanWidthX = Math.abs(lElbow.x - rElbow.x);
+                if (spatialElbowSpanWidthX > initialShoulderSpanX * 1.58) {
+                    counterWidget.classList.add('form-danger');
+                    analyticsWidget.classList.add('form-danger');
+                    valWrist.innerText = currentSystemLanguage === 'KH' ? "ព្រមាន: កែងដៃSpreadខ្លាំង" : "WARNING: FLARED";
+                    valWrist.className = "status-warn";
+                    if (Math.random() < 0.02) speechEngineOutput("tuck");
+                } else {
+                    counterWidget.classList.remove('form-danger');
+                    analyticsWidget.classList.remove('form-danger');
+                    valWrist.innerText = currentSystemLanguage === 'KH' ? "ត្រឹមត្រូវ" : "GOOD";
+                    valWrist.className = "status-good";
+                }
+            }
+
+            if (telemetryMotionRatioIndex < 0.40 && positionCycleState === 'UP') {
+                positionCycleState = 'DOWN';
+                lastActivityHeartbeat = Date.now();
+                posturePacerWarningSpeechActive = false; 
+                trackerState.innerText = currentSystemLanguage === 'KH' ? "ស្ថានភាពរាងកាយ: ចុះក្រោម" : "FORM POSITION: DOWN";
+                trackerState.style.color = "#f43f5e";
+                valPath.innerText = "COMPRESSED";
+                valPath.className = "status-warn";
+            } 
+            else if (telemetryMotionRatioIndex > 0.65 && positionCycleState === 'DOWN') {
+                positionCycleState = 'UP';
+                count++;
+                lastActivityHeartbeat = Date.now();
+
+                counterDisplay.innerText = count;
+                counterDisplay.style.transform = "scale(1.23)";
+                counterDisplay.style.color = "#34d399";
+                setTimeout(() => {
+                    counterDisplay.style.transform = "scale(1)";
+                    counterDisplay.style.color = "#2dd4bf";
+                }, 200);
+
+                if (count > highscore) {
+                    highscore = count;
+                    localStorage.setItem('pushup_matrix_high', highscore);
+                    highscoreDisplay.innerText = highscore;
+                }
+
+                trackerState.innerText = currentSystemLanguage === 'KH' ? "ការរាប់ត្រូវបានបញ្ជាក់ត្រឹមត្រូវ" : "REP VALIDATED SUCCESSFULLY";
+                trackerState.style.color = "#2dd4bf";
+                valPath.innerText = "PARALLEL";
+                valPath.className = "status-good";
+                
+                if (count % 10 === 0) {
+                    speechEngineOutput("milestone");
+                } else {
+                    speechEngineOutput(null, count); 
+                }
+            }
+        }
+
+        function drawSkeletalHUDOverlay(keypoints) {
+            const localizedMapNodes = {};
+            keypoints.forEach(kp => { if (kp.score > 0.35) localizedMapNodes[kp.name] = kp; });
+
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = (positionCycleState === 'DOWN') ? "rgba(244, 63, 94, 0.85)" : "rgba(45, 212, 191, 0.85)";
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = ctx.strokeStyle;
+
+            function renderBoneVectorSegment(jointA, jointB) {
+                if (localizedMapNodes[jointA] && localizedMapNodes[jointB]) {
+                    ctx.beginPath();
+                    ctx.moveTo(localizedMapNodes[jointA].x, localizedMapNodes[jointA].y);
+                    ctx.lineTo(localizedMapNodes[jointB].x, localizedMapNodes[jointB].y);
+                    ctx.stroke();
+                }
+            }
+
+            renderBoneVectorSegment('left_shoulder', 'right_shoulder');
+            renderBoneVectorSegment('left_shoulder', 'left_elbow');
+            renderBoneVectorSegment('right_shoulder', 'right_elbow');
+            renderBoneVectorSegment('left_elbow', 'left_wrist');
+            renderBoneVectorSegment('right_elbow', 'right_wrist');
+
+            ctx.shadowBlur = 0; 
+
+            const geometricLabelsMap = {
+                'nose': 'Nose', 'left_shoulder': 'L. Shoulder', 'right_shoulder': 'R. Shoulder',
+                'left_elbow': 'R. Elbow', 'right_elbow': 'L. Elbow', 'left_wrist': 'R. Wrists', 'right_wrist': 'L. Wrists'
+            };
+
+            keypoints.forEach(kp => {
+                if (kp.score > 0.35 && geometricLabelsMap[kp.name]) {
+                    ctx.beginPath();
+                    ctx.arc(kp.x, kp.y, 6, 0, 2 * Math.PI);
+                    ctx.fillStyle = (positionCycleState === 'DOWN') ? "#f43f5e" : "#2dd4bf";
+                    ctx.fill();
+
+                    ctx.fillStyle = "#ffffff";
+                    ctx.font = "bold 10px ui-monospace, monospace";
+                    ctx.fillText(geometricLabelsMap[kp.name], kp.x + 12, kp.y - 6);
+                }
+            });
+        }
+
+        function trackInactivitySafetyCycle() {
+            const timeDifferenceDelta = Date.now() - lastActivityHeartbeat;
+            const remainingLifespanInterval = Math.max(0, MAX_TIMEOUT_DURATION - timeDifferenceDelta);
+            const translationRatioPercentage = (remainingLifespanInterval / MAX_TIMEOUT_DURATION) * 100;
+
+            timerBar.style.width = `${translationRatioPercentage}%`;
+            timerDisplay.innerText = `${(remainingLifespanInterval / 1000).toFixed(1)}s`;
+
+            if (timeDifferenceDelta >= 15000 && !posturePacerWarningSpeechActive && count > 0) {
+                posturePacerWarningSpeechActive = true;
+                speechEngineOutput("speed");
+            }
+
+            if (timeDifferenceDelta >= MAX_TIMEOUT_DURATION && count > 0) {
+                clearApplicationMemoryCache();
+                speechEngineOutput("reset");
+            }
+        }
+
+        function clearApplicationMemoryCache() {
+            count = 0;
+            positionCycleState = 'UP';
+            isCalibrated = false;
+            initialShoulderSpanX = 0;
+            posturePacerWarningSpeechActive = false;
+            lastActivityHeartbeat = Date.now();
+            counterDisplay.innerText = count;
+            
+            counterWidget.classList.remove('form-danger');
+            analyticsWidget.classList.remove('form-danger');
+            valWrist.innerText = currentSystemLanguage === 'KH' ? "កំពុងកំណត់រៀបចំ" : "CALIBRATING";
+            valWrist.className = "status-good";
+            valPath.innerText = "PARALLEL";
+            valPath.className = "status-good";
+            
+            trackerState.innerText = currentSystemLanguage === 'KH' ? "ប្រព័ន្ធដំណើរការឡើងវិញ" : "SYSTEM REBOOTED";
+            trackerState.style.color = "#94a3b8";
+        }
+
+        langEnBtn.addEventListener('click', () => {
+            langEnBtn.classList.add('active');
+            langKhBtn.classList.remove('active');
+            currentSystemLanguage = 'EN';
+            clearApplicationMemoryCache();
+        });
+
+        langKhBtn.addEventListener('click', () => {
+            langKhBtn.classList.add('active');
+            langEnBtn.classList.remove('active');
+            currentSystemLanguage = 'KH';
+            clearApplicationMemoryCache();
+        });
+
+        btnReset.addEventListener('click', () => {
+            clearApplicationMemoryCache();
+            speechEngineOutput("reset");
+        });
+
+        btnFullscreen.addEventListener('click', () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(err => console.warn(`Screen error: ${err.message}`));
+            } else {
+                document.exitFullscreen();
+            }
+        });
+
+        window.addEventListener('DOMContentLoaded', runSystemInitializer);
+    </script>
+</body>
+</html>
